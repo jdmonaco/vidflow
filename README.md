@@ -1,6 +1,6 @@
 # vidflow
 
-Unified video capture and transcription CLI. Consolidates YouTube/local video frame extraction (formerly ytcapture) and AI vision transcription (formerly vidscribe) into a single installable package. Transcription runs on the local inference stack by default (ampere-gateway `primary` slot via `~/tools/aikit`), with claude-* models as an Anthropic-API escape hatch.
+Unified video capture and transcription CLI. Consolidates YouTube/local video frame extraction (formerly ytcapture) and AI vision transcription (formerly vidscribe) into a single installable package. Transcription runs on the local inference stack by default (ampere-gateway `primary` slot via `~/tools/aikit`). Cloud escape hatches use Fireworks over its OpenAI-compatible API (any `accounts/.../models/...` model id, or a bare catalog name with `--provider fireworks`) and, optionally, claude-* models on the Anthropic API.
 
 ## Install
 
@@ -124,6 +124,8 @@ The symlink targets the installed package, so re-run `--install` after reinstall
 vidflow youtube URL --json
 
 # Custom model
+vidflow transcribe capture.md -m accounts/fireworks/models/deepseek-v4p1-flash-1214
+vidflow polish capture.md --provider fireworks -m deepseek-v4p1-flash-1214
 vidflow youtube URL --transcribe -m claude-opus-5   # Anthropic escape hatch
 
 # Background context for transcription
@@ -137,6 +139,7 @@ vidflow transcribe capture.md -t "Workshop Day 1"
 
 | Variable | Required | Description |
 |----------|----------|-------------|
+| `FIREWORKS_API_KEY` | Fireworks models only | Fireworks API key for the OpenAI-compatible escape-hatch lane |
 | `ANTHROPIC_API_KEY` | claude-* models only | Anthropic API key for the escape-hatch lane |
 | `AMPERE_GATEWAY_URL` | Optional | Gateway origin (default: `http://ampere.lan:8080`) |
 | `EXA_API_KEY` | No | Enables citation search during transcription |
@@ -150,7 +153,7 @@ vidflow youtube URL --transcribe
   |
   +- vidflow.youtube.transcribe_youtube()
        +- parse_vidcapture_markdown()           -> preserves existing transcript per section
-       +- VidscribeProcessor.process_all()      -> AI vision transcription (local or Anthropic)
+       +- VidscribeProcessor.process_all()      -> AI vision transcription (local, Fireworks, or Anthropic)
 
 vidflow local file.mp4 --transcribe
   |

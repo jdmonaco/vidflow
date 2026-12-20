@@ -85,7 +85,7 @@ _vidflow_completions() {
             return 0
             ;;
         --provider)
-            COMPREPLY=($(compgen -W "local anthropic" -- "$cur"))
+            COMPREPLY=($(compgen -W "local fireworks anthropic" -- "$cur"))
             return 0
             ;;
         -m|--model|--language|-t|--title|--interval|--max-frames|--dedup-threshold|--subtitle-track|--temperature|--batch-size|--context-frames|--max-dimension)

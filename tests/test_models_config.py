@@ -5,15 +5,18 @@ import aikit
 from vidflow.models_config import (
     DEFAULT_MODEL,
     LOCAL_QUICK,
+    MODEL_FIREWORKS,
     MODEL_HAIKU,
     MODEL_OPUS,
     MODEL_SONNET,
+    PROVIDER_CHOICES,
     model_accepts_temperature,
+    resolve_model,
 )
 
 
 def test_default_is_local_primary():
-    # Local inference is the default lane; claude-* is the escape hatch.
+    # Local inference is the default lane; cloud ids are the escape hatch.
     assert DEFAULT_MODEL == "primary"
     assert LOCAL_QUICK == "quick"
 
@@ -21,6 +24,32 @@ def test_default_is_local_primary():
 def test_provider_inference():
     assert aikit.provider_for(DEFAULT_MODEL) == "local"
     assert aikit.provider_for(MODEL_OPUS) == "anthropic"
+    assert aikit.provider_for(MODEL_FIREWORKS) == "fireworks"
+    # Any path-style id is Fireworks (other accounts' fine-tunes included)
+    assert aikit.provider_for("accounts/joe/models/my-finetune") == "fireworks"
+    # A bare Fireworks catalog name needs --provider fireworks
+    assert aikit.provider_for("deepseek-v4p1-flash-1214") == "local"
+
+
+def test_provider_choices_include_fireworks():
+    assert PROVIDER_CHOICES == ("local", "fireworks", "anthropic")
+    for choice in PROVIDER_CHOICES:
+        assert aikit.provider_for("primary", choice) == choice
+
+
+def test_resolve_model_expands_bare_fireworks_name():
+    model, provider = resolve_model("deepseek-v4p1-flash-1214", "fireworks")
+    assert model == MODEL_FIREWORKS
+    assert provider == "fireworks"
+
+    # Full path passes through; local and Anthropic ids are untouched
+    assert resolve_model(MODEL_FIREWORKS) == (MODEL_FIREWORKS, "fireworks")
+    assert resolve_model("primary") == ("primary", "local")
+    assert resolve_model(MODEL_OPUS) == (MODEL_OPUS, "anthropic")
+
+
+def test_fireworks_models_accept_temperature():
+    assert model_accepts_temperature(MODEL_FIREWORKS)
 
 
 def test_escape_hatch_models_are_current():

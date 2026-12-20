@@ -6,7 +6,7 @@ Always read `~/tools/AGENTS.md` first for ecosystem-wide context and development
 
 ## Overview
 
-vidflow is a unified video capture and transcription CLI. It consolidates the former ytcapture (YouTube/local video frame extraction) and vidscribe (AI vision transcription) into a single installable package with one entry point, `vidflow` (the standalone `ytcapture`/`vidcapture`/`vidscribe` commands were removed in 0.6.0). Inference runs on the local ampere-gateway by default (via `~/tools/aikit`); claude-* model ids route to the Anthropic API as the escape hatch.
+vidflow is a unified video capture and transcription CLI. It consolidates the former ytcapture (YouTube/local video frame extraction) and vidscribe (AI vision transcription) into a single installable package with one entry point, `vidflow` (the standalone `ytcapture`/`vidcapture`/`vidscribe` commands were removed in 0.6.0). Inference runs on the local ampere-gateway by default (via `~/tools/aikit`). Cloud escape hatches use Fireworks over its OpenAI-compatible endpoint (any model id containing `/`, e.g. `accounts/fireworks/models/deepseek-v4p1-flash-1214`, or a bare catalog name with `--provider fireworks`, normalized to the account path) and the Anthropic API for claude-* ids. Fireworks shares the local lane's OpenAI code path (`aikit.stream_text` with `cloud=True`); its vision requests are capped at 9 MB base64 and 120 images (provider limits: 10 MB / 120), and the batch output budget is 32K tokens for reasoning models.
 
 ## Architecture
 
@@ -85,6 +85,7 @@ uv run ruff check src/ tests/   # Lint
 
 ## Environment
 
+- `FIREWORKS_API_KEY` — Required only for Fireworks models (the OpenAI-compatible cloud lane); the local gateway lane needs no key
 - `ANTHROPIC_API_KEY` — Required only for claude-* models (the Anthropic escape hatch); the local gateway lane needs no key
 - `AMPERE_GATEWAY_URL` — Optional, gateway origin override (default: `http://ampere.lan:8080`)
 - `EXA_API_KEY` — Optional, enables citation search during transcription (not polish)

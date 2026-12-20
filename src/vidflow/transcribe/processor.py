@@ -31,7 +31,12 @@ from vidflow.transcribe.image import find_magick_command, resize_image
 from vidflow.transcribe.models import TimestampSection, VidcaptureDocument
 from vidflow.transcribe.prompts import (
     CITATION_SEARCH_PROMPT,
+    DEFAULT_BATCH_MAX_TOKENS,
     EXA_SEARCH_TOOL,
+    FIREWORKS_BATCH_MAX_TOKENS,
+    FIREWORKS_MAX_IMAGES_PER_REQUEST,
+    FIREWORKS_MAX_REQUEST_SIZE_BYTES,
+    FIREWORKS_MAX_REQUEST_SIZE_MB,
     FRONTMATTER_PROMPT,
     MAX_REQUEST_SIZE_BYTES,
     MAX_REQUEST_SIZE_MB,
@@ -80,8 +85,9 @@ class VidscribeProcessor:
         """Initialize the processor.
 
         The provider is inferred from the model name (claude-* routes to
-        Anthropic, anything else to the local gateway) unless overridden.
-        api_key is only required on the Anthropic lane.
+        Anthropic, any id containing "/" to Fireworks, anything else to the
+        local gateway) unless overridden. api_key is required only on the
+        cloud lanes.
 
         text_only enables polish mode: no frame images are sent and the
         POLISH_PROMPT replaces the vision template-fill prompt, so only the
@@ -104,14 +110,33 @@ class VidscribeProcessor:
 
         # Local client serves the local lane and frontmatter generation
         # (see _request_frontmatter for the model-selection tiers)
-        self.local_client = aikit.local_client()
         if self.provider == "anthropic":
             self.client = Anthropic(api_key=api_key)
+            self.local_client = aikit.local_client()
             self.supports_temperature = model_accepts_temperature(model)
+        elif self.provider == "fireworks":
+            self.client = aikit.fireworks_client(api_key=api_key)
+            self.local_client = None
+            self.supports_temperature = True
         else:
-            self.client = None
+            self.client = aikit.local_client()
+            self.local_client = self.client
             self.supports_temperature = True  # local slots accept temperature
             aikit.warm(model)  # overlap any JIT load with image prep
+
+        # Request limits and output budget vary by provider: Fireworks caps
+        # total base64 image payloads at 10 MB and 120 images per request,
+        # and its reasoning models need more output headroom.
+        if self.provider == "fireworks":
+            self._max_request_bytes = FIREWORKS_MAX_REQUEST_SIZE_BYTES
+            self._max_request_mb = FIREWORKS_MAX_REQUEST_SIZE_MB
+            self._max_images = FIREWORKS_MAX_IMAGES_PER_REQUEST
+            self._batch_max_tokens = FIREWORKS_BATCH_MAX_TOKENS
+        else:
+            self._max_request_bytes = MAX_REQUEST_SIZE_BYTES
+            self._max_request_mb = MAX_REQUEST_SIZE_MB
+            self._max_images = None
+            self._batch_max_tokens = DEFAULT_BATCH_MAX_TOKENS
 
         if not self.supports_temperature and temperature != DEFAULT_TEMPERATURE:
             self.console.print(
@@ -141,7 +166,8 @@ class VidscribeProcessor:
         if self.exa_enabled:
             prompt_tokens += len(CITATION_SEARCH_PROMPT) // 4
         context_tokens = len(self.background_context) // 4 if self.background_context else 0
-        # Conservative middle estimate; polish mode sends no images
+        # Conservative middle estimate (Claude-calibrated; Fireworks image
+        # tokenization differs); polish mode sends no images
         image_tokens = 0 if self.text_only else len(sections) * 1200
         existing_text_tokens = sum(len(s.existing_text) // 4 for s in sections if s.existing_text)
         return prompt_tokens + context_tokens + image_tokens + existing_text_tokens
@@ -238,13 +264,15 @@ class VidscribeProcessor:
 
         raise RuntimeError("All retry attempts failed")
 
-    def _run_local_batch(self, messages: list, progress_task, progress) -> str:
-        """Local-gateway lane: stream a batch with tool-use loop.
+    def _run_openai_batch(self, messages: list, progress_task, progress) -> str:
+        """OpenAI-compatible lanes (local gateway, Fireworks): stream with tool loop.
 
-        aikit.stream_text retries transient gateway errors (409/503) with
-        Retry-After budgets and resumes truncation via user-turn
-        continuations internally. Streaming tool-call deltas are verified
-        working through the shim (qwen3_coder parser on primary).
+        aikit.stream_text retries transient errors (gateway 409/503; cloud
+        5xx/connection errors with ``cloud=True``) within a time budget and
+        resumes truncation via user-turn continuations internally. Streaming
+        tool-call deltas are verified working through the shim (qwen3_coder
+        parser on primary); the Fireworks lane uses the same OpenAI-compatible
+        path.
         """
         tools = None
         if self.exa_enabled:
@@ -266,10 +294,10 @@ class VidscribeProcessor:
         while True:
             try:
                 result = aikit.stream_text(
-                    self.local_client,
+                    self.client,
                     model=self.model,
                     messages=messages,
-                    max_tokens=16000,
+                    max_tokens=self._batch_max_tokens,
                     temperature=self.temperature,
                     # The forced final turn offers no tools at all: aikit has
                     # no tool_choice passthrough, and with the tool still
@@ -278,15 +306,17 @@ class VidscribeProcessor:
                     tools=None if forced_final else tools,
                     on_delta=on_delta,
                     max_continuations=3,
+                    cloud=self.provider == "fireworks",
                 )
             except (aikit.GatewayTransient, aikit.GatewayPermanent) as e:
                 raise RuntimeError(f"API request failed: {e}")
 
             response_text += result.text
 
-            pending = bool(
-                result.finish_reason == "tool_calls" and self.exa_enabled and result.tool_calls
-            )
+            # Branch on the presence of tool calls, not finish_reason: the
+            # Anthropic lane observed tool_use with stop_reason "end_turn",
+            # and hosted models are not guaranteed to use "tool_calls".
+            pending = bool(result.tool_calls and self.exa_enabled)
             if pending and not forced_final:
                 exhausted = self._search_budget_exhausted(tool_call_count)
                 messages.append(
@@ -575,10 +605,17 @@ class VidscribeProcessor:
                 base64_image = self.image_to_base64(prepared_path)
                 image_size_bytes = len(base64_image.encode("utf-8"))
 
-                # Check size limit
-                if request_size_bytes + image_size_bytes > MAX_REQUEST_SIZE_BYTES:
+                # Check per-provider image count and size limits
+                if self._max_images is not None and images_included >= self._max_images:
                     self.console.print(
-                        f"[yellow]Request size limit ({MAX_REQUEST_SIZE_MB}MB) "
+                        f"[yellow]Image limit ({self._max_images} per request) "
+                        f"reached after {images_included}/{len(sections)} "
+                        f"images in batch[/yellow]"
+                    )
+                    break
+                if request_size_bytes + image_size_bytes > self._max_request_bytes:
+                    self.console.print(
+                        f"[yellow]Request size limit ({self._max_request_mb}MB) "
                         f"reached after {images_included}/{len(sections)} "
                         f"images in batch[/yellow]"
                     )
@@ -643,9 +680,10 @@ class VidscribeProcessor:
 
         messages = [{"role": "user", "content": content}]
 
-        # Local lane: aikit handles streaming, retry, tool loop, continuation
-        if self.provider == "local":
-            response_text = self._run_local_batch(messages, api_task, progress)
+        # OpenAI-compatible lanes (local gateway, Fireworks): aikit handles
+        # streaming, retry, tool loop, continuation
+        if self.provider != "anthropic":
+            response_text = self._run_openai_batch(messages, api_task, progress)
             progress.remove_task(api_task)
             return response_text
 
@@ -794,12 +832,15 @@ class VidscribeProcessor:
         On the local lane the session model is used directly: it is the
         resident backend that just served the batches, so admission cannot
         be refused — the quick slot, by contrast, may not fit alongside it
-        (gateway 409 admission_refused when VRAM is tight). On the
-        Anthropic lane the free local quick slot is tried first, falling
-        back to the session's Anthropic model.
+        (gateway 409 admission_refused when VRAM is tight). On the Fireworks
+        lane the session's Fireworks model is called directly: the cloud lane
+        is often chosen because ampere is asleep or local quality was
+        insufficient, so a local quick-slot attempt would only add a connect
+        timeout. On the Anthropic lane the free local quick slot is tried
+        first, falling back to the session's Anthropic model.
 
-        Reasoning tokens count against max_tokens on the local models, so
-        leave generous headroom above the ~15-line YAML output.
+        Reasoning tokens count against max_tokens on the local and Fireworks
+        models, so leave generous headroom above the ~15-line YAML output.
         """
         from vidflow.models_config import LOCAL_QUICK
 
@@ -810,6 +851,16 @@ class VidscribeProcessor:
                 model=self.model,
                 max_tokens=1500,
                 temperature=0.1,
+                messages=messages,
+            )
+            return response.choices[0].message.content or ""
+
+        if self.provider == "fireworks":
+            # No temperature: a hosted model may reject sampling parameters,
+            # and the model default is fine for a structured YAML extraction.
+            response = self.client.chat.completions.create(
+                model=self.model,
+                max_tokens=4000,
                 messages=messages,
             )
             return response.choices[0].message.content or ""

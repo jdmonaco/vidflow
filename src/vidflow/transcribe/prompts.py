@@ -4,6 +4,18 @@
 MAX_REQUEST_SIZE_MB = 30
 MAX_REQUEST_SIZE_BYTES = MAX_REQUEST_SIZE_MB * 1024 * 1024
 
+# Fireworks vision requests: total base64-encoded images must stay under
+# 10 MB per request and at most 120 images per request. Leave headroom on
+# the size cap for the text parts of the request.
+FIREWORKS_MAX_REQUEST_SIZE_MB = 9
+FIREWORKS_MAX_REQUEST_SIZE_BYTES = FIREWORKS_MAX_REQUEST_SIZE_MB * 1024 * 1024
+FIREWORKS_MAX_IMAGES_PER_REQUEST = 120
+
+# Batch output budget. Fireworks reasoning models count thinking tokens
+# against max_tokens, so the cloud lane gets more headroom.
+DEFAULT_BATCH_MAX_TOKENS = 16000
+FIREWORKS_BATCH_MAX_TOKENS = 32000
+
 # Default maximum image dimension (Vision API optimal)
 DEFAULT_MAX_DIMENSION = 1568
 
@@ -46,7 +58,8 @@ SEARCH_FINAL_INSTRUCTION = (
     "Output the completed template sections now."
 )
 
-# Exa search tool schema for Claude Messages API
+# Exa search tool definition (Anthropic Messages shape). The OpenAI-compatible
+# lanes (local gateway, Fireworks) translate it via aikit.tool_def().
 EXA_SEARCH_TOOL = {
     "name": "exa_search",
     "description": (

@@ -102,6 +102,12 @@ def test_youtube_empty_word_offers_options():
 
 
 @needs_bash
+def test_provider_completion_offers_fireworks():
+    reply = _complete("transcribe", "--provider", "")
+    assert {"local", "fireworks", "anthropic"} <= set(reply)
+
+
+@needs_bash
 def test_subcommand_options_after_dash():
     assert "--merge" in _complete("local", "--m")
     assert "--merge" in _complete("transcribe", "--m")

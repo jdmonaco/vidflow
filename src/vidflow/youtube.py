@@ -48,13 +48,13 @@ def transcribe_youtube(
         output: Explicit output path.
         title: Override title.
         context_files: Optional background context files.
-        model: Claude model to use.
+        model: Model id to use.
         batch_size: Frames per API batch.
         context_frames: Previous frames for continuity context.
         temperature: API temperature.
         max_dimension: Max image dimension.
-        provider: Force a provider lane ("local"/"anthropic") instead of
-            inferring it from the model name.
+        provider: Force a provider lane ("local"/"fireworks"/"anthropic")
+            instead of inferring it from the model name.
         auto_confirm: Skip confirmation prompts.
         dry_run: Show what would be done.
         estimate_only: Only estimate tokens.
@@ -65,6 +65,7 @@ def transcribe_youtube(
     Returns:
         OperationResult with transcription results.
     """
+    from vidflow.models_config import resolve_model
     from vidflow.transcribe import (
         VidscribeProcessor,
         archive_capture,
@@ -75,6 +76,7 @@ def transcribe_youtube(
         resolve_api_key,
     )
 
+    model, provider = resolve_model(model, provider)
     api_key, key_error = resolve_api_key(model, provider)
     if key_error:
         return key_error

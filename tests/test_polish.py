@@ -186,6 +186,30 @@ class TestPolishMarkdown:
         result = polish_markdown(capture_file, dry_run=True, json_output=True)
         assert result.success
 
+    def test_fireworks_lane_requires_key(self, monkeypatch, capture_file):
+        monkeypatch.delenv("FIREWORKS_API_KEY", raising=False)
+        result = polish_markdown(
+            capture_file,
+            model="deepseek-v4p1-flash-1214",
+            provider="fireworks",
+            dry_run=True,
+            json_output=True,
+        )
+        assert not result.success
+        assert "FIREWORKS_API_KEY" in result.message
+
+    def test_fireworks_lane_dry_run_normalizes_model(self, monkeypatch, capture_file):
+        monkeypatch.setenv("FIREWORKS_API_KEY", "fw-key")
+        result = polish_markdown(
+            capture_file,
+            model="deepseek-v4p1-flash-1214",
+            provider="fireworks",
+            dry_run=True,
+            json_output=True,
+        )
+        assert result.success
+        assert result.data["model"] == "accounts/fireworks/models/deepseek-v4p1-flash-1214"
+
 
 class TestInPlacePolish:
     """Tests for the in-place update mode (single input, no -o)."""

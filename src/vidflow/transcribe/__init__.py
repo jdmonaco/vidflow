@@ -1,8 +1,9 @@
 """Transcription module for vidflow (formerly vidscribe).
 
 Provides AI transcription of video frame snapshots from vidcapture markdown
-files (local gateway by default, claude-* models via the Anthropic API), plus
-a text-only polish mode that cleans up raw caption text without sending frames.
+files (local gateway by default, Fireworks over the OpenAI-compatible API,
+and claude-* models via the Anthropic API), plus a text-only polish mode that
+cleans up raw caption text without sending frames.
 """
 
 from pathlib import Path
@@ -47,12 +48,19 @@ from vidflow.transcribe.prompts import (
     TEMPLATE_FILL_PROMPT,
 )
 
+_PROVIDER_KEY_ENV = {
+    "anthropic": "ANTHROPIC_API_KEY",
+    "fireworks": "FIREWORKS_API_KEY",
+}
+
 
 def resolve_api_key(model, provider=None):
-    """Resolve the Anthropic API key for the chosen lane.
+    """Resolve the API key for the chosen lane.
 
-    Returns (api_key, error_result). The key is only required when the
-    model routes to the Anthropic API; the local gateway needs none.
+    Returns (api_key, error_result). The key is required only on cloud
+    lanes: ``ANTHROPIC_API_KEY`` for claude-* models, ``FIREWORKS_API_KEY``
+    for Fireworks (any model id with a path or ``--provider fireworks``).
+    The local gateway needs none.
     """
     import os
 
@@ -60,12 +68,17 @@ def resolve_api_key(model, provider=None):
 
     from vidflow.cli_common import OperationResult
 
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
-    if aikit.provider_for(model, provider) == "anthropic" and not api_key:
+    resolved = aikit.provider_for(model, provider)
+    env_name = _PROVIDER_KEY_ENV.get(resolved)
+    if env_name is None:
+        return None, None
+    api_key = os.environ.get(env_name)
+    if not api_key:
+        lane = "claude-*" if resolved == "anthropic" else "Fireworks"
         return None, OperationResult(
             success=False,
-            message="ANTHROPIC_API_KEY environment variable not set",
-            errors=["ANTHROPIC_API_KEY is required for claude-* models"],
+            message=f"{env_name} environment variable not set",
+            errors=[f"{env_name} is required for {lane} models"],
         )
     return api_key, None
 
@@ -139,7 +152,9 @@ def transcribe_markdown(
     import os
 
     from vidflow.cli_common import OperationResult
+    from vidflow.models_config import resolve_model
 
+    model, provider = resolve_model(model, provider)
     api_key, key_error = resolve_api_key(model, provider)
     if key_error:
         return key_error
@@ -288,7 +303,9 @@ def polish_markdown(
     import re
 
     from vidflow.cli_common import OperationResult
+    from vidflow.models_config import resolve_model
 
+    model, provider = resolve_model(model, provider)
     api_key, key_error = resolve_api_key(model, provider)
     if key_error:
         return key_error
