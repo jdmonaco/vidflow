@@ -16,6 +16,7 @@ import aikit
 import yaml
 from rich.console import Console
 from rich.markup import escape
+from rich.markup import escape
 from rich.progress import (
     BarColumn,
     Progress,
@@ -186,7 +187,7 @@ class VidscribeProcessor:
     def _run_openai_batch(self, messages: list, progress_task, progress) -> str:
         """Stream a batch over the OpenAI-compatible lanes (local, Fireworks).
 
-        aikit.stream_text retries transient errors (gateway 409/503; cloud
+        aikit.stream_text retries transient errors (gateway 409; cloud
         5xx/connection errors with ``cloud=True``) within a time budget and
         resumes truncation via user-turn continuations internally. Branching
         the tool loop on tool-call presence rather than finish_reason is
@@ -205,6 +206,9 @@ class VidscribeProcessor:
         def on_delta(text: str, _seen=[0]) -> None:
             _seen[0] += len(text)
             progress.update(progress_task, completed=min(95, _seen[0] / 20))
+
+        def on_wait(error: Exception, seconds: float) -> None:
+            self.console.print(f"[yellow]{escape(str(error))}; retrying in {seconds:.0f}s[/yellow]")
 
         response_text = ""
         tool_call_count = 0
@@ -225,6 +229,7 @@ class VidscribeProcessor:
                     on_delta=on_delta,
                     max_continuations=3,
                     cloud=self.provider == "fireworks",
+                    on_wait=on_wait,
                 )
             except (aikit.GatewayTransient, aikit.GatewayPermanent) as e:
                 raise RuntimeError(f"API request failed: {e}")

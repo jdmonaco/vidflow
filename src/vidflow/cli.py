@@ -375,6 +375,31 @@ Shell Completion:
     return parser
 
 
+def _preflight_failed(args: argparse.Namespace, step: str | None, logger) -> int | None:
+    """Check the lane, key, and model before any work; an exit code means stop.
+
+    Sets ``args.citations`` for the transcription step. Skipped when there is
+    no post-processing step, and for --estimate-only, which sends nothing.
+    """
+    if step is None or args.estimate_only:
+        return None
+    from vidflow.preflight import preflight
+
+    check = preflight(step, args.model, args.provider, dry_run=args.dry_run, quiet=args.quiet)
+    args.citations = check.citations
+    if check.error is None:
+        return None
+    output_result(check.error, args.json_output, logger)
+    return check.exit_code
+
+
+def _chained_step(args: argparse.Namespace) -> str | None:
+    """The post-processing step a capture run was asked to chain into."""
+    if args.transcribe:
+        return "transcribe"
+    return "polish" if args.polish else None
+
+
 def _resolve_youtube_urls(args: argparse.Namespace) -> list[str] | None:
     """Resolve capture URLs from arguments or, failing that, the clipboard.
 
@@ -424,6 +449,10 @@ def cmd_youtube(args: argparse.Namespace) -> int:
         return ExitCode.USAGE_ERROR
     if not urls:  # user declined the clipboard confirmation
         return ExitCode.SUCCESS
+
+    failed = _preflight_failed(args, _chained_step(args), logger)
+    if failed is not None:
+        return failed
 
     # Normalize bare video IDs, expand playlist URLs, deduplicate. Playlist
     # expansion (one flat-playlist request per playlist) also runs for a dry
@@ -515,11 +544,8 @@ def cmd_youtube(args: argparse.Namespace) -> int:
 
 def _post_process_plan(args: argparse.Namespace) -> dict | None:
     """Describe the post-processing step a capture run would chain into."""
-    if args.transcribe:
-        step = "transcribe"
-    elif args.polish:
-        step = "polish"
-    else:
+    step = _chained_step(args)
+    if step is None:
         return None
     from vidflow.models_config import resolve_model
 
@@ -627,6 +653,7 @@ def _transcribe_youtube_captures(
             context_frames=args.context_frames,
             temperature=args.temperature,
             max_dimension=args.max_dimension,
+            citations=getattr(args, "citations", True),
             auto_confirm=args.yes,
             dry_run=args.dry_run,
             estimate_only=args.estimate_only,
@@ -794,6 +821,10 @@ def cmd_local(args: argparse.Namespace) -> int:
         )
         return ExitCode.USAGE_ERROR
 
+    failed = _preflight_failed(args, _chained_step(args), logger)
+    if failed is not None:
+        return failed
+
     output_dir = args.output or Path.cwd()
     errors = []
     all_results = []
@@ -940,6 +971,7 @@ def _transcribe_captures(
             context_frames=args.context_frames,
             temperature=args.temperature,
             max_dimension=args.max_dimension,
+            citations=getattr(args, "citations", True),
             auto_confirm=args.yes,
             dry_run=args.dry_run,
             estimate_only=args.estimate_only,
@@ -990,6 +1022,10 @@ def cmd_transcribe(args: argparse.Namespace) -> int:
             )
             return ExitCode.USAGE_ERROR
 
+    failed = _preflight_failed(args, "transcribe", logger)
+    if failed is not None:
+        return failed
+
     errors: list[str] = []
     results = _transcribe_captures(args, args.files, errors)
     combined = _combine_results(results, errors, "Transcribed")
@@ -1012,6 +1048,10 @@ def cmd_polish(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return ExitCode.USAGE_ERROR
+
+    failed = _preflight_failed(args, "polish", logger)
+    if failed is not None:
+        return failed
 
     errors: list[str] = []
     results = _polish_captures(args, args.files, errors, output=args.output)

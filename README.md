@@ -134,6 +134,8 @@ vidflow transcribe capture.md -c agenda.md -c speakers.md
 vidflow transcribe capture.md -t "Workshop Day 1"
 ```
 
+A model named with `-m` is checked before any capture or model call. A gateway id that does not exist, or a model known to lack something the step needs (image input for `transcribe`), stops the run and suggests close matches. A Fireworks id missing from the public list is only a warning, since custom deployments may not appear there, and an unreachable catalog never blocks. A local model that is not loaded is loaded by the gateway on first use; while the gateway refuses for lack of memory, vidflow prints the reason and retries for up to five minutes.
+
 ## Environment
 
 | Variable | Required | Description |

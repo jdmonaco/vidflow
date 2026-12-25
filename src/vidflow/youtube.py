@@ -35,6 +35,7 @@ def transcribe_youtube(
     estimate_only: bool = False,
     json_output: bool = False,
     keep_capture: bool = False,
+    citations: bool = True,
 ) -> OperationResult:
     """Transcribe a YouTube-captured markdown file.
 
@@ -60,6 +61,7 @@ def transcribe_youtube(
         json_output: JSON output mode.
         keep_capture: Leave the capture note in place instead of moving it
             to transcripts/ once the transcript is written.
+        citations: Allow citation search when an Exa key is set.
 
     Returns:
         OperationResult with transcription results.
@@ -83,7 +85,7 @@ def transcribe_youtube(
     if key_error:
         return key_error
 
-    exa_api_key = os.environ.get("EXA_API_KEY")
+    exa_api_key = os.environ.get("EXA_API_KEY") if citations else None
 
     try:
         # Parse with vidscribe's native parser (captures existing_text)

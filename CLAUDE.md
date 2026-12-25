@@ -29,6 +29,10 @@ Both tiers run through `VidscribeProcessor`; polish is its `text_only` mode:
 
 Whenever a new transcript file is written (transcribe, or polish with `-o` to another path), each input capture note is moved into the sibling `transcripts/` folder (`archive_capture`, numeric suffix on collision) so the folder holds one note per video; `--keep-capture` leaves it in place. The generated frontmatter is repaired (`repair_yaml_scalars`) when the model emits bare colons or flow openers in scalar values, and a failed generation falls back to the capture note's own title rather than a generic one.
 
+### Model preflight
+
+`preflight.py` runs once per command, before capture, and looks up only an explicit `-m`. aikit reports facts (`check_model`: found / not_found / unknown, plus capabilities stated as absent); the policy lives here. An unstated capability is `None` and never blocks: the gateway publishes no capability data, and its config flags are not a safe proxy (the Qwen4 primary takes images without setting `enable_multimodal`). `tests/conftest.py` stubs the lookup so the suite stays off the network.
+
 ### Transcript handling
 
 The transcribe module natively handles pre-existing transcript text (e.g., YouTube auto-captions) via the `existing_text` field on `TimestampSection`. When `parse_vidcapture_markdown` encounters text after image embeds, it captures it into `existing_text`. The unified prompt and template builder include `<existing-transcript>` XML tags per section when this text is present, instructing the model to enhance/correct it using visual frame context.
@@ -45,6 +49,7 @@ src/vidflow/
 ├── cli.py                   # Unified vidflow entry point (argparse)
 ├── cli_common.py            # ExitCode, OperationResult
 ├── completion.py            # completion bash [--install | --path] handler
+├── preflight.py             # Lane/key/model policy checked before any work (facts from aikit.check_model)
 ├── youtube.py               # YouTube-specific transcription wrapper
 ├── data/
 │   └── completion.bash      # vidflow completion script (option lists synced to build_parser() by tests/test_completion.py)

@@ -149,13 +149,15 @@ def transcribe_markdown(
     estimate_only=False,
     json_output=False,
     keep_capture=False,
+    citations=True,
 ):
     """Transcribe vidcapture markdown files with OperationResult output.
 
     Multiple inputs are merged into a single output. Each input capture
     note is then moved into its sibling transcripts/ folder (see
     ``archive_capture``) unless ``keep_capture`` is set, so the folder
-    holds one note per video. Used by the vidflow CLI layer.
+    holds one note per video. ``citations=False`` turns citation search
+    off even when an Exa key is set. Used by the vidflow CLI layer.
     """
     import os
 
@@ -169,7 +171,7 @@ def transcribe_markdown(
     if key_error:
         return key_error
 
-    exa_api_key = os.environ.get("EXA_API_KEY")
+    exa_api_key = os.environ.get("EXA_API_KEY") if citations else None
 
     try:
         documents = [parse_vidcapture_markdown(p) for p in input_paths]
