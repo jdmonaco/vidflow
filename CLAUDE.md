@@ -6,7 +6,7 @@ Always read `~/tools/AGENTS.md` first for ecosystem-wide context and development
 
 ## Overview
 
-vidflow is a unified video capture and transcription CLI. It consolidates the former ytcapture (YouTube/local video frame extraction) and vidscribe (AI vision transcription) into a single installable package with one entry point, `vidflow` (the standalone `ytcapture`/`vidcapture`/`vidscribe` commands were removed in 0.6.0). Inference runs on the local ampere-gateway by default (via `~/tools/aikit`). Cloud escape hatches use Fireworks over its OpenAI-compatible endpoint (any model id containing `/`, e.g. `accounts/fireworks/models/deepseek-v4p1-flash-1214`, or a bare catalog name with `--provider fireworks`, normalized to the account path) and the Anthropic API for claude-* ids. Fireworks shares the local lane's OpenAI code path (`aikit.stream_text` with `cloud=True`); its vision requests are capped at 9 MB base64 and 120 images (provider limits: 10 MB / 120), and the batch output budget is 32K tokens for reasoning models.
+vidflow is a unified video capture and transcription CLI. It consolidates the former ytcapture (YouTube/local video frame extraction) and vidscribe (AI vision transcription) into a single installable package with one entry point, `vidflow` (the standalone `ytcapture`/`vidcapture`/`vidscribe` commands were removed in 0.6.0). Inference runs on the local ampere-gateway by default (via `~/tools/aikit`). The cloud lane uses Fireworks over its OpenAI-compatible endpoint (any model id containing `/`, e.g. `accounts/fireworks/models/deepseek-v4p1-flash-1214`, or a bare catalog name with `--provider fireworks`, normalized to the account path). Both lanes share the same OpenAI-compatible code path (`aikit.stream_text` with `cloud=True` on Fireworks); Fireworks vision requests are capped at 9 MB base64 and 120 images (provider limits: 10 MB / 120), and the batch output budget is 32K tokens for reasoning models. The Anthropic lane was retired in 0.11.0; its last working state is the `vidflow-0.10-with-anthropic` git tag.
 
 ## Architecture
 
@@ -31,7 +31,7 @@ Whenever a new transcript file is written (transcribe, or polish with `-o` to an
 
 ### Transcript handling
 
-The transcribe module natively handles pre-existing transcript text (e.g., YouTube auto-captions) via the `existing_text` field on `TimestampSection`. When `parse_vidcapture_markdown` encounters text after image embeds, it captures it into `existing_text`. The unified prompt and template builder include `<existing-transcript>` XML tags per section when this text is present, instructing Claude to enhance/correct it using visual frame context.
+The transcribe module natively handles pre-existing transcript text (e.g., YouTube auto-captions) via the `existing_text` field on `TimestampSection`. When `parse_vidcapture_markdown` encounters text after image embeds, it captures it into `existing_text`. The unified prompt and template builder include `<existing-transcript>` XML tags per section when this text is present, instructing the model to enhance/correct it using visual frame context.
 
 Local captures take caption text from a sidecar WebVTT (`find_sidecar_vtt`: `<stem>.vtt`, then `<stem>.<lang>.vtt`/`<stem>-<lang>.vtt` preferring English — Teams names downloads `<stem>-en-US.vtt`; a Teams meeting recording `<Meeting>-YYYYMMDD_HHMMSS[TZ]-Meeting Recording` also matches by meeting name via `teams_meeting_name`) ahead of embedded tracks; an explicit `--subtitle-track` skips the sidecar, and `--vtt FILE` (single input) overrides both and fails the capture rather than falling back. A meeting-name match is weaker evidence — a recurring meeting downloads every instance's transcript under one name — so `_load_local_transcript` rejects it when its cues outrun the video by more than `SIDECAR_END_SLACK`. WebVTT voice tags (`<v Name>`) set `TranscriptSegment.speaker`, and `format_segments` renders speaker turns as `**Name**: text` paragraphs — the same label format the transcribe prompt emits, and both `TEMPLATE_FILL_PROMPT` and `POLISH_PROMPT` treat existing labels as authoritative. Teams downloads of locally transcribed recordings (Word/Stream "Transcribe") carry no voice tags; only meeting transcripts are diarized.
 
@@ -86,7 +86,6 @@ uv run ruff check src/ tests/   # Lint
 ## Environment
 
 - `FIREWORKS_API_KEY` — Required only for Fireworks models (the OpenAI-compatible cloud lane); the local gateway lane needs no key
-- `ANTHROPIC_API_KEY` — Required only for claude-* models (the Anthropic escape hatch); the local gateway lane needs no key
 - `AMPERE_GATEWAY_URL` — Optional, gateway origin override (default: `http://ampere.lan:8080`)
 - `EXA_API_KEY` — Optional, enables citation search during transcription (not polish)
 

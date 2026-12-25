@@ -117,9 +117,9 @@ Commands:
   polish      Text-only cleanup of captured caption text (in place by default)
   completion  Print or install the bash completion script (see below)
 
-Models default to the local inference gateway. Cloud escape hatches use the
+Models default to the local inference gateway. Cloud use goes through the
 OpenAI-compatible Fireworks endpoint (any accounts/.../models/... id, or a
-bare catalog name with --provider fireworks) and the Anthropic API (claude-*).
+bare catalog name with --provider fireworks).
 
 Examples:
   vidflow youtube https://youtube.com/watch?v=...
@@ -128,7 +128,6 @@ Examples:
   vidflow youtube URL --polish
   vidflow transcribe capture.md -m accounts/fireworks/models/deepseek-v4p1-flash-1214
   vidflow polish capture.md --provider fireworks -m deepseek-v4p1-flash-1214
-  vidflow youtube URL --transcribe -m claude-opus-5
   vidflow local recording.mp4 --transcribe
   vidflow local part1.mp4 part2.mp4 --merge --transcribe
   vidflow transcribe talk1.md talk2.md       (one transcript each)

@@ -12,9 +12,7 @@ from vidflow.transcribe.prompts import SEARCH_NO_CANONICAL_URL
 @pytest.fixture
 def processor(monkeypatch):
     monkeypatch.setattr("vidflow.transcribe.processor.aikit.warm", lambda *a, **k: None)
-    p = VidscribeProcessor(
-        api_key="fake-key", model="claude-fable-5-1", json_output=True, exa_api_key="fake-exa"
-    )
+    p = VidscribeProcessor(api_key=None, model="primary", json_output=True, exa_api_key="fake-exa")
     p.exa_client = MagicMock()
     return p
 

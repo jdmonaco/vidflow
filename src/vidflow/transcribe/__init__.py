@@ -1,9 +1,9 @@
 """Transcription module for vidflow (formerly vidscribe).
 
 Provides AI transcription of video frame snapshots from vidcapture markdown
-files (local gateway by default, Fireworks over the OpenAI-compatible API,
-and claude-* models via the Anthropic API), plus a text-only polish mode that
-cleans up raw caption text without sending frames.
+files (local gateway by default, Fireworks over the OpenAI-compatible API),
+plus a text-only polish mode that cleans up raw caption text without sending
+frames.
 """
 
 from pathlib import Path
@@ -48,37 +48,46 @@ from vidflow.transcribe.prompts import (
     TEMPLATE_FILL_PROMPT,
 )
 
-_PROVIDER_KEY_ENV = {
-    "anthropic": "ANTHROPIC_API_KEY",
-    "fireworks": "FIREWORKS_API_KEY",
-}
+
+def _resolve_lane(model, provider):
+    """Resolve the lane, returning ((model, provider), error_result)."""
+    from vidflow.cli_common import OperationResult
+    from vidflow.models_config import resolve_model
+
+    try:
+        return resolve_model(model, provider), None
+    except ValueError as e:
+        return None, OperationResult(success=False, message=str(e), errors=[str(e)])
 
 
 def resolve_api_key(model, provider=None):
     """Resolve the API key for the chosen lane.
 
-    Returns (api_key, error_result). The key is required only on cloud
-    lanes: ``ANTHROPIC_API_KEY`` for claude-* models, ``FIREWORKS_API_KEY``
-    for Fireworks (any model id with a path or ``--provider fireworks``).
-    The local gateway needs none.
+    Returns (api_key, error_result). The key is required only on the
+    Fireworks lane (any model id with a path or ``--provider fireworks``):
+    ``FIREWORKS_API_KEY``. The local gateway needs none.
+
+    Raises:
+        ValueError: If the model resolves to the retired Anthropic lane.
     """
     import os
 
     import aikit
 
     from vidflow.cli_common import OperationResult
+    from vidflow.models_config import ANTHROPIC_RETIRED_MESSAGE
 
     resolved = aikit.provider_for(model, provider)
-    env_name = _PROVIDER_KEY_ENV.get(resolved)
-    if env_name is None:
+    if resolved == "anthropic":
+        raise ValueError(ANTHROPIC_RETIRED_MESSAGE)
+    if resolved != "fireworks":
         return None, None
-    api_key = os.environ.get(env_name)
+    api_key = os.environ.get("FIREWORKS_API_KEY")
     if not api_key:
-        lane = "claude-*" if resolved == "anthropic" else "Fireworks"
         return None, OperationResult(
             success=False,
-            message=f"{env_name} environment variable not set",
-            errors=[f"{env_name} is required for {lane} models"],
+            message="FIREWORKS_API_KEY environment variable not set",
+            errors=["FIREWORKS_API_KEY is required for Fireworks models"],
         )
     return api_key, None
 
@@ -152,9 +161,11 @@ def transcribe_markdown(
     import os
 
     from vidflow.cli_common import OperationResult
-    from vidflow.models_config import resolve_model
 
-    model, provider = resolve_model(model, provider)
+    lane, lane_error = _resolve_lane(model, provider)
+    if lane_error:
+        return lane_error
+    model, provider = lane
     api_key, key_error = resolve_api_key(model, provider)
     if key_error:
         return key_error
@@ -303,9 +314,11 @@ def polish_markdown(
     import re
 
     from vidflow.cli_common import OperationResult
-    from vidflow.models_config import resolve_model
 
-    model, provider = resolve_model(model, provider)
+    lane, lane_error = _resolve_lane(model, provider)
+    if lane_error:
+        return lane_error
+    model, provider = lane
     api_key, key_error = resolve_api_key(model, provider)
     if key_error:
         return key_error

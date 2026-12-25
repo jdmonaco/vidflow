@@ -20,9 +20,7 @@ class TestIsAiTitlingAvailable:
 
     def test_available_with_aikit(self):
         """Available whenever aikit is importable -- no API key needed."""
-        env = os.environ.copy()
-        env.pop("ANTHROPIC_API_KEY", None)
-        with patch.dict(os.environ, env, clear=True):
+        with patch.dict(os.environ, {}, clear=True):
             assert is_ai_titling_available() is True
 
     def test_unavailable_without_aikit(self):

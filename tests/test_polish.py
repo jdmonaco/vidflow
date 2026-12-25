@@ -173,16 +173,17 @@ class TestPolishMarkdown:
         assert not result.success
         assert "No caption text" in result.message
 
-    def test_anthropic_lane_requires_key(self, monkeypatch, capture_file):
+    def test_anthropic_model_rejected(self, monkeypatch, capture_file):
         monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
         result = polish_markdown(
             capture_file, model="claude-opus-5", dry_run=True, json_output=True
         )
         assert not result.success
-        assert "ANTHROPIC_API_KEY" in result.message
+        assert "no longer supported" in result.message
+        assert "vidflow-0.10-with-anthropic" in result.message
 
     def test_local_lane_needs_no_key(self, no_warm, monkeypatch, capture_file):
-        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        monkeypatch.delenv("FIREWORKS_API_KEY", raising=False)
         result = polish_markdown(capture_file, dry_run=True, json_output=True)
         assert result.success
 

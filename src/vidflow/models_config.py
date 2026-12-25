@@ -2,63 +2,36 @@
 
 Single source of truth for model defaults, provider inference, and shared
 argparse argument definitions. Local inference (the ampere-gateway slots,
-via aikit) is the default. Cloud escape hatches use the OpenAI-compatible
+via aikit) is the default. The cloud lane uses the OpenAI-compatible
 Fireworks endpoint (any model id containing ``/``, e.g.
 ``accounts/fireworks/models/deepseek-v4p1-flash-1214``; a bare catalog name
-with ``--provider fireworks``) and the Anthropic API (``claude-*``).
+with ``--provider fireworks``).
+
+The Anthropic lane was retired in vidflow 0.11.0; the last working state is
+the ``vidflow-0.10-with-anthropic`` git tag.
 """
 
 import argparse
-import re
 
 # --- Local gateway slots (the default lane) ---
 
 DEFAULT_MODEL = "primary"  # resident long-context VLM slot
-LOCAL_QUICK = "quick"  # resident secondary; titling and frontmatter
+LOCAL_QUICK = "quick"  # resident secondary; small local tasks
 
 # --- Fireworks escape-hatch model IDs ---
 
 MODEL_FIREWORKS = "accounts/fireworks/models/deepseek-v4p1-flash-1214"
 
-# --- Anthropic escape-hatch model IDs ---
+# Kept in sync with the vidflow subset of aikit.PROVIDERS (not imported at
+# module scope so CLI startup stays free of the openai SDK import). aikit
+# still knows "anthropic" for other tools; vidflow rejects it below.
+PROVIDER_CHOICES = ("local", "fireworks")
 
-MODEL_OPUS = "claude-opus-5"
-MODEL_SONNET = "claude-sonnet-5"
-MODEL_HAIKU = "claude-haiku-4-5"
-
-# Kept in sync with aikit.PROVIDERS (not imported at module scope so CLI
-# startup stays free of the openai SDK import).
-PROVIDER_CHOICES = ("local", "fireworks", "anthropic")
-
-# Anthropic models that reject temperature/top_p/top_k with HTTP 400: the
-# 5-family (Opus/Sonnet/Fable/Mythos) and Opus 4.7/4.8. Every model at 4.6
-# or earlier accepts them. Unknown claude-* ids are treated as fixed-sampling
-# because omitting the param is always valid while sending it to a newer
-# model is not. Local slots and Fireworks models accept temperature (a hosted
-# model that rejects it gets one retry without it inside aikit.stream_text).
-LAST_SAMPLING_GENERATION = (4, 6)
-
-_VERSIONED_MODEL = re.compile(r"^claude-(?:opus|sonnet|haiku)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$")
-_LEGACY_MODEL = re.compile(r"^claude-3(?:-|$)")  # claude-3-5-sonnet-20241022 etc.
-
-
-def model_accepts_temperature(model: str) -> bool:
-    """True if the Anthropic model accepts non-default sampling params.
-
-    Anthropic removed sampling parameters starting with Opus 4.7 and the
-    5-family; the SDK (>=1.0) no longer exposes them as keyword arguments,
-    so callers must pass them via ``extra_body`` when this returns True.
-    Non-Anthropic models (local gateway slots, Fireworks) accept temperature.
-    """
-    if not model.startswith("claude-"):
-        return True  # local gateway slots and Fireworks models
-    if _LEGACY_MODEL.match(model):
-        return True
-    m = _VERSIONED_MODEL.match(model)
-    if m:
-        generation = (int(m.group(1)), int(m.group(2) or 0))
-        return generation <= LAST_SAMPLING_GENERATION
-    return False  # fable-*, mythos-*, and anything unrecognised
+ANTHROPIC_RETIRED_MESSAGE = (
+    "Anthropic claude-* models are no longer supported: the Anthropic lane was "
+    "retired in vidflow 0.11.0 (restore point: git tag vidflow-0.10-with-anthropic). "
+    f"Use a Fireworks model (e.g. {MODEL_FIREWORKS}) or a local gateway slot."
+)
 
 
 def resolve_model(model: str, provider: str | None = None) -> tuple[str, str]:
@@ -67,10 +40,15 @@ def resolve_model(model: str, provider: str | None = None) -> tuple[str, str]:
     Returns ``(model_id, provider)``. A bare Fireworks catalog name with
     ``provider="fireworks"`` is expanded to its ``accounts/fireworks/models/``
     path; every other id passes through unchanged.
+
+    Raises:
+        ValueError: If the model resolves to the retired Anthropic lane.
     """
     import aikit
 
     resolved_provider = aikit.provider_for(model, provider)
+    if resolved_provider == "anthropic":
+        raise ValueError(ANTHROPIC_RETIRED_MESSAGE)
     return aikit.normalize_model_id(model, resolved_provider), resolved_provider
 
 
@@ -98,9 +76,8 @@ def add_model_args(parser: argparse.ArgumentParser) -> None:
         default=DEFAULT_MODEL,
         help=(
             f"Model: a gateway slot id (primary, quick, ...) for local "
-            f"inference, an accounts/.../models/... id for Fireworks "
-            f"(e.g. {MODEL_FIREWORKS}), or a claude-* id (e.g. {MODEL_OPUS}) "
-            f"routed to Anthropic (default: {DEFAULT_MODEL})"
+            f"inference, or an accounts/.../models/... id for Fireworks "
+            f"(e.g. {MODEL_FIREWORKS}) (default: {DEFAULT_MODEL})"
         ),
     )
     parser.add_argument(

@@ -7,7 +7,7 @@ authors = [
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-keywords = ["video", "transcription", "youtube", "claude", "obsidian", "markdown"]
+keywords = ["video", "transcription", "youtube", "fireworks", "obsidian", "markdown"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: End Users/Desktop",
@@ -30,7 +30,6 @@ dependencies = [
     "python-dateutil>=2.8.0",
     "imagehash>=4.3.0",
     "aikit>=0.2",
-    "anthropic>=1,<2",
     "exa-py>=1.0.0",
 ]
 

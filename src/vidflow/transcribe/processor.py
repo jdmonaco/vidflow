@@ -7,16 +7,13 @@ import os
 import re
 import shutil
 import tempfile
-import time
 from datetime import date
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 import aikit
-import anthropic
 import yaml
-from anthropic import Anthropic
 from rich.console import Console
 from rich.markup import escape
 from rich.progress import (
@@ -84,20 +81,20 @@ class VidscribeProcessor:
     ):
         """Initialize the processor.
 
-        The provider is inferred from the model name (claude-* routes to
-        Anthropic, any id containing "/" to Fireworks, anything else to the
-        local gateway) unless overridden. api_key is required only on the
-        cloud lanes.
+        The provider is inferred from the model name (any id containing "/"
+        routes to Fireworks, anything else to the local gateway) unless
+        overridden; claude-* ids are rejected (the Anthropic lane was
+        retired). api_key is required only on the Fireworks lane.
 
         text_only enables polish mode: no frame images are sent and the
         POLISH_PROMPT replaces the vision template-fill prompt, so only the
         caption text in each section is cleaned up. Citation search is a
         vision feature (slide references) and is disabled in this mode.
         """
-        from vidflow.models_config import DEFAULT_TEMPERATURE, model_accepts_temperature
+        from vidflow.models_config import resolve_model
 
-        self.provider = aikit.provider_for(model, provider)
-        self.model = model
+        self.model, self.provider = resolve_model(model, provider)
+        model = self.model
         self.temperature = temperature
         self.batch_size = batch_size
         self.context_frames = context_frames
@@ -108,20 +105,14 @@ class VidscribeProcessor:
         self.console = Console(quiet=json_output)
         self.magick_cmd = None if text_only else find_magick_command()
 
-        # Local client serves the local lane and frontmatter generation
-        # (see _request_frontmatter for the model-selection tiers)
-        if self.provider == "anthropic":
-            self.client = Anthropic(api_key=api_key)
-            self.local_client = aikit.local_client()
-            self.supports_temperature = model_accepts_temperature(model)
-        elif self.provider == "fireworks":
+        # Both lanes speak the OpenAI-compatible chat surface; only the client
+        # (and the gateway-only warm-up) differs.
+        if self.provider == "fireworks":
             self.client = aikit.fireworks_client(api_key=api_key)
             self.local_client = None
-            self.supports_temperature = True
         else:
             self.client = aikit.local_client()
             self.local_client = self.client
-            self.supports_temperature = True  # local slots accept temperature
             aikit.warm(model)  # overlap any JIT load with image prep
 
         # Request limits and output budget vary by provider: Fireworks caps
@@ -137,12 +128,6 @@ class VidscribeProcessor:
             self._max_request_mb = MAX_REQUEST_SIZE_MB
             self._max_images = None
             self._batch_max_tokens = DEFAULT_BATCH_MAX_TOKENS
-
-        if not self.supports_temperature and temperature != DEFAULT_TEMPERATURE:
-            self.console.print(
-                f"[yellow]Warning:[/] model {model} rejects non-default sampling "
-                f"parameters; --temperature {temperature} will be ignored."
-            )
 
         # Exa citation search (vision mode only). _batch_queries holds
         # (tokens, query, result) for searches made in the current batch.
@@ -166,8 +151,8 @@ class VidscribeProcessor:
         if self.exa_enabled:
             prompt_tokens += len(CITATION_SEARCH_PROMPT) // 4
         context_tokens = len(self.background_context) // 4 if self.background_context else 0
-        # Conservative middle estimate (Claude-calibrated; Fireworks image
-        # tokenization differs); polish mode sends no images
+        # Conservative middle estimate; image tokenization differs by model.
+        # Polish mode sends no images
         image_tokens = 0 if self.text_only else len(sections) * 1200
         existing_text_tokens = sum(len(s.existing_text) // 4 for s in sections if s.existing_text)
         return prompt_tokens + context_tokens + image_tokens + existing_text_tokens
@@ -198,81 +183,14 @@ class VidscribeProcessor:
         resize_image(image_path, prepared_path, self.max_dimension, self.magick_cmd)
         return prepared_path
 
-    def _make_streaming_api_request(
-        self,
-        messages: list,
-        progress_task,
-        progress,
-        max_retries: int = 3,
-        max_tokens: int = 16000,
-        tools: Optional[list] = None,
-        tool_choice: dict | None = None,
-    ) -> Tuple[str, str, object]:
-        """Make streaming API request with retry logic for rate limiting.
-
-        Returns:
-            tuple: (response_text, stop_reason, final_message)
-        """
-        for attempt in range(max_retries):
-            try:
-                full_response = ""
-                stream_kwargs = dict(
-                    model=self.model,
-                    max_tokens=max_tokens,
-                    messages=messages,
-                )
-                if self.supports_temperature:
-                    # anthropic>=1.0 dropped the temperature kwarg; extra_body
-                    # merges into the request JSON on every SDK version
-                    stream_kwargs["extra_body"] = {"temperature": self.temperature}
-                if tools:
-                    stream_kwargs["tools"] = tools
-                if tool_choice:
-                    stream_kwargs["tool_choice"] = tool_choice
-
-                with self.client.messages.stream(**stream_kwargs) as stream:
-                    for text in stream.text_stream:
-                        full_response += text
-                        progress_pct = min(95, len(full_response) / 20)
-                        progress.update(progress_task, completed=progress_pct)
-
-                    final_message = stream.get_final_message()
-
-                progress.update(progress_task, completed=100)
-                return full_response, final_message.stop_reason, final_message
-
-            except anthropic.RateLimitError as e:
-                if attempt == max_retries - 1:
-                    raise
-
-                retry_after = getattr(e, "retry_after", None) or 60
-                wait_time = retry_after * (2**attempt)
-
-                progress.update(
-                    progress_task,
-                    description=f"Rate limit hit. Retrying in {wait_time}s...",
-                )
-                time.sleep(wait_time)
-                verb = "Polishing" if self.text_only else "Transcribing"
-                progress.update(
-                    progress_task,
-                    description=f"{verb} batch with {self.model}",
-                )
-
-            except Exception as e:
-                raise RuntimeError(f"API request failed: {str(e)}")
-
-        raise RuntimeError("All retry attempts failed")
-
     def _run_openai_batch(self, messages: list, progress_task, progress) -> str:
-        """OpenAI-compatible lanes (local gateway, Fireworks): stream with tool loop.
+        """Stream a batch over the OpenAI-compatible lanes (local, Fireworks).
 
         aikit.stream_text retries transient errors (gateway 409/503; cloud
         5xx/connection errors with ``cloud=True``) within a time budget and
-        resumes truncation via user-turn continuations internally. Streaming
-        tool-call deltas are verified working through the shim (qwen3_coder
-        parser on primary); the Fireworks lane uses the same OpenAI-compatible
-        path.
+        resumes truncation via user-turn continuations internally. Branching
+        the tool loop on tool-call presence rather than finish_reason is
+        deliberate: hosted models are not guaranteed to set "tool_calls".
         """
         tools = None
         if self.exa_enabled:
@@ -313,9 +231,8 @@ class VidscribeProcessor:
 
             response_text += result.text
 
-            # Branch on the presence of tool calls, not finish_reason: the
-            # Anthropic lane observed tool_use with stop_reason "end_turn",
-            # and hosted models are not guaranteed to use "tool_calls".
+            # Branch on the presence of tool calls, not finish_reason: hosted
+            # models are not guaranteed to set finish_reason "tool_calls".
             pending = bool(result.tool_calls and self.exa_enabled)
             if pending and not forced_final:
                 exhausted = self._search_budget_exhausted(tool_call_count)
@@ -580,8 +497,8 @@ class VidscribeProcessor:
         self._batch_repeats = 0
         content = []
 
-        # Images first (per Claude Vision API guidance: images before text);
-        # polish mode is text-only and sends no frame images at all
+        # Images first, followed by context and the template; polish mode is
+        # text-only and sends no frame images at all
         if not self.text_only:
             content.append({"type": "text", "text": "<frame-images>\n"})
 
@@ -627,33 +544,21 @@ class VidscribeProcessor:
                 # Add timestamp label
                 content.append({"type": "text", "text": f"\n[Frame: {section.timestamp}]\n"})
 
-                # Add image (provider-specific block shape)
-                if self.provider == "anthropic":
-                    image_block = {
-                        "type": "image",
-                        "source": {
-                            "type": "base64",
-                            "media_type": self.get_media_type(prepared_path),
-                            "data": base64_image,
-                        },
-                    }
-                else:
-                    image_block = aikit.image_part(base64_image, self.get_media_type(prepared_path))
+                # Add image as an OpenAI-compatible image_url data URI
+                image_block = aikit.image_part(base64_image, self.get_media_type(prepared_path))
                 content.append(image_block)
 
             # Close the frame-images tag
             content.append({"type": "text", "text": "\n</frame-images>\n\n"})
 
-        # Add background context if available. Anthropic gets an explicit
-        # cache_control breakpoint; the local SGLang backend radix-caches
-        # prefixes server-side on its own, so no field is needed there.
+        # Add background context if available. Prefix caching is automatic on
+        # both backends (SGLang radix cache; Fireworks implicit caching), so
+        # no cache_control field is sent.
         if self.background_context:
             context_block = {
                 "type": "text",
                 "text": f"<background-context>\n{self.background_context}\n</background-context>\n\n",
             }
-            if self.provider == "anthropic":
-                context_block["cache_control"] = {"type": "ephemeral", "ttl": "5m"}
             content.append(context_block)
 
         # Add previous transcription context if available
@@ -679,114 +584,7 @@ class VidscribeProcessor:
         )
 
         messages = [{"role": "user", "content": content}]
-
-        # OpenAI-compatible lanes (local gateway, Fireworks): aikit handles
-        # streaming, retry, tool loop, continuation
-        if self.provider != "anthropic":
-            response_text = self._run_openai_batch(messages, api_task, progress)
-            progress.remove_task(api_task)
-            return response_text
-
-        # Pass tools if Exa citation search is enabled
-        tools = [EXA_SEARCH_TOOL] if self.exa_enabled else None
-
-        response_text, stop_reason, final_message = self._make_streaming_api_request(
-            messages, api_task, progress, tools=tools
-        )
-
-        # Handle tool use loop (Exa citation searches). Branch on the
-        # presence of tool_use blocks rather than stop_reason: Fable 5.1 has
-        # been observed to return tool_use blocks with stop_reason "end_turn",
-        # and an unanswered tool call yields an empty batch.
-        tool_call_count = 0
-        while self.exa_enabled:
-            tool_use_blocks = [block for block in final_message.content if block.type == "tool_use"]
-            if not tool_use_blocks:
-                break
-
-            # Echo the assistant turn back verbatim: thinking blocks must
-            # precede tool_use blocks when continuing a tool-use turn
-            messages.append({"role": "assistant", "content": final_message.content})
-
-            # Past the budget, answer the pending calls with a refusal and
-            # force one final text turn with tool_choice none
-            exhausted = self._search_budget_exhausted(tool_call_count)
-            tool_results = []
-            for block in tool_use_blocks:
-                if exhausted:
-                    result = SEARCH_BUDGET_EXHAUSTED
-                else:
-                    tool_call_count += 1
-                    result = self._search_with_dedup(block.input.get("query", ""))
-                tool_results.append(
-                    {"type": "tool_result", "tool_use_id": block.id, "content": result}
-                )
-
-            user_content: list = tool_results
-            tool_choice = None
-            if exhausted:
-                self.console.print(self._budget_warning())
-                user_content = tool_results + [{"type": "text", "text": SEARCH_FINAL_INSTRUCTION}]
-                tool_choice = {"type": "none"}
-            messages.append({"role": "user", "content": user_content})
-
-            progress.update(
-                api_task,
-                description=f"Processing citations ({tool_call_count} searches)",
-                completed=0,
-            )
-
-            continued_text, stop_reason, final_message = self._make_streaming_api_request(
-                messages, api_task, progress, tools=tools, tool_choice=tool_choice
-            )
-            response_text += continued_text
-            if exhausted:
-                break
-
-        # Handle continuation if truncated (multi-turn, no prefill)
-        max_continuations = 3
-        continuation_count = 0
-
-        while (
-            stop_reason in ["max_tokens", "pause_turn"] and continuation_count < max_continuations
-        ):
-            continuation_count += 1
-            self.console.print(
-                f"[yellow]Response truncated ({stop_reason}), continuing... "
-                f"(attempt {continuation_count}/{max_continuations})[/yellow]"
-            )
-
-            # Echo the API-returned content blocks back verbatim
-            messages.append({"role": "assistant", "content": final_message.content})
-
-            # Append a user-role continuation prompt
-            messages.append(
-                {
-                    "role": "user",
-                    "content": (
-                        "Your previous response was truncated. Continue the transcript "
-                        "exactly where you left off. Do not repeat any content already "
-                        "provided."
-                    ),
-                }
-            )
-
-            progress.update(
-                api_task,
-                description=f"Continuing transcription ({continuation_count})",
-                completed=0,
-            )
-
-            continued_text, stop_reason, final_message = self._make_streaming_api_request(
-                messages, api_task, progress
-            )
-            response_text += continued_text
-
-        if stop_reason in ["max_tokens", "pause_turn"]:
-            self.console.print(
-                f"[yellow]Warning: Response still truncated after "
-                f"{max_continuations} continuation attempts[/yellow]"
-            )
+        response_text = self._run_openai_batch(messages, api_task, progress)
 
         # Remove the task to prevent accumulation in the progress display
         progress.remove_task(api_task)
@@ -827,7 +625,7 @@ class VidscribeProcessor:
         return results
 
     def _request_frontmatter(self, prompt_text: str) -> str:
-        """Request the frontmatter YAML from the best available model.
+        """Request the frontmatter YAML from the session model.
 
         On the local lane the session model is used directly: it is the
         resident backend that just served the batches, so admission cannot
@@ -836,24 +634,12 @@ class VidscribeProcessor:
         lane the session's Fireworks model is called directly: the cloud lane
         is often chosen because ampere is asleep or local quality was
         insufficient, so a local quick-slot attempt would only add a connect
-        timeout. On the Anthropic lane the free local quick slot is tried
-        first, falling back to the session's Anthropic model.
+        timeout.
 
         Reasoning tokens count against max_tokens on the local and Fireworks
         models, so leave generous headroom above the ~15-line YAML output.
         """
-        from vidflow.models_config import LOCAL_QUICK
-
         messages = [{"role": "user", "content": prompt_text}]
-
-        if self.provider == "local":
-            response = self.local_client.chat.completions.create(
-                model=self.model,
-                max_tokens=1500,
-                temperature=0.1,
-                messages=messages,
-            )
-            return response.choices[0].message.content or ""
 
         if self.provider == "fireworks":
             # No temperature: a hosted model may reject sampling parameters,
@@ -865,28 +651,13 @@ class VidscribeProcessor:
             )
             return response.choices[0].message.content or ""
 
-        try:
-            response = self.local_client.chat.completions.create(
-                model=LOCAL_QUICK,
-                max_tokens=1500,
-                temperature=0.1,
-                messages=messages,
-            )
-            return response.choices[0].message.content or ""
-        except Exception as e:
-            self.console.print(
-                f"[yellow]Warning: Local quick slot unavailable for frontmatter "
-                f"({e}), using {self.model}[/yellow]"
-            )
-            kwargs = dict(
-                model=self.model,
-                max_tokens=1500,
-                messages=messages,
-            )
-            if self.supports_temperature:
-                kwargs["extra_body"] = {"temperature": 0.1}
-            response = self.client.messages.create(**kwargs)
-            return response.content[0].text
+        response = self.local_client.chat.completions.create(
+            model=self.model,
+            max_tokens=1500,
+            temperature=0.1,
+            messages=messages,
+        )
+        return response.choices[0].message.content or ""
 
     @staticmethod
     def repair_yaml_scalars(yaml_text: str) -> str:

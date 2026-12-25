@@ -58,8 +58,8 @@ SEARCH_FINAL_INSTRUCTION = (
     "Output the completed template sections now."
 )
 
-# Exa search tool definition (Anthropic Messages shape). The OpenAI-compatible
-# lanes (local gateway, Fireworks) translate it via aikit.tool_def().
+# Exa search tool definition; the OpenAI-compatible lanes (local gateway,
+# Fireworks) translate it via aikit.tool_def().
 EXA_SEARCH_TOOL = {
     "name": "exa_search",
     "description": (

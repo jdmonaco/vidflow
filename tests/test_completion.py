@@ -104,7 +104,7 @@ def test_youtube_empty_word_offers_options():
 @needs_bash
 def test_provider_completion_offers_fireworks():
     reply = _complete("transcribe", "--provider", "")
-    assert {"local", "fireworks", "anthropic"} <= set(reply)
+    assert set(reply) == {"local", "fireworks"}
 
 
 @needs_bash

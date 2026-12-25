@@ -96,6 +96,12 @@ class TestFireworksLaneSetup:
         assert key == "fw-key"
         assert error is None
 
+    def test_processor_rejects_anthropic_model(self):
+        with pytest.raises(ValueError, match="no longer supported"):
+            VidscribeProcessor(
+                api_key=None, model="claude-opus-5", json_output=True, text_only=True
+            )
+
 
 class TestFireworksRequestShape:
     def _run_request(self, fireworks_spy, monkeypatch, tmp_path, *, background_context=""):
