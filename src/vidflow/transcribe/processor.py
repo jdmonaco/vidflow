@@ -16,7 +16,6 @@ import aikit
 import yaml
 from rich.console import Console
 from rich.markup import escape
-from rich.markup import escape
 from rich.progress import (
     BarColumn,
     Progress,
@@ -25,6 +24,7 @@ from rich.progress import (
     TimeElapsedColumn,
 )
 
+from vidflow.transcribe.fidelity import damaged_sections
 from vidflow.transcribe.image import find_magick_command, resize_image
 from vidflow.transcribe.models import TimestampSection, VidcaptureDocument
 from vidflow.transcribe.prompts import (
@@ -134,6 +134,8 @@ class VidscribeProcessor:
         # (tokens, query, result) for searches made in the current batch.
         self._batch_queries: list[tuple[set, str, str]] = []
         self._batch_repeats = 0
+        # Timestamps whose captions the model lost or misplaced even after a retry
+        self.damaged_timestamps: list[str] = []
         self.exa_enabled = False
         self.exa_client = None
         if exa_api_key and not text_only:
@@ -460,6 +462,12 @@ class VidscribeProcessor:
         the forced final turn intermittently returned no template). It is
         retried once with citation search disabled.
 
+        A response that has the sections but lost or misplaced their caption
+        text (see ``fidelity``) is also retried once, keeping whichever
+        response damaged fewer sections. Sections still damaged are recorded
+        in ``damaged_timestamps``; in polish mode, which overwrites its input,
+        they keep their original caption text.
+
         Args:
             sections: Sections to process in this batch
             previous_sections: Previous sections for context
@@ -473,6 +481,7 @@ class VidscribeProcessor:
         """
         args = (sections, previous_sections, temp_dir, progress, batch_num, total_batches)
         response_text = self._request_batch(*args)
+        retried = False
         if sections and not _TIMESTAMP_HEADING_RE.search(response_text):
             excerpt = escape(repr(response_text.strip()[:200]))
             self.console.print(
@@ -481,12 +490,40 @@ class VidscribeProcessor:
                 "retrying without citation search[/yellow]",
                 highlight=False,
             )
+            retried = True
             exa_enabled, self.exa_enabled = self.exa_enabled, False
             try:
                 response_text = self._request_batch(*args)
             finally:
                 self.exa_enabled = exa_enabled
-        return self._parse_batch_response(response_text, sections)
+        contents = self._parse_batch_response(response_text, sections)
+
+        damaged = damaged_sections(sections, contents)
+        if damaged and not retried:
+            self.console.print(
+                f"[yellow]Warning: Batch {batch_num}/{total_batches} lost or misplaced the "
+                f"captions of {len(damaged)}/{len(sections)} sections; retrying[/yellow]",
+                highlight=False,
+            )
+            second = self._parse_batch_response(self._request_batch(*args), sections)
+            second_damaged = damaged_sections(sections, second)
+            if len(second_damaged) < len(damaged):
+                contents, damaged = second, second_damaged
+        if damaged:
+            timestamps = [sections[i].timestamp for i in damaged]
+            self.damaged_timestamps.extend(timestamps)
+            outcome = (
+                "kept the original captions" if self.text_only else "check against the capture"
+            )
+            self.console.print(
+                f"[yellow]Warning: Captions lost or misplaced at {', '.join(timestamps)}; "
+                f"{outcome}[/yellow]",
+                highlight=False,
+            )
+            if self.text_only:
+                for i in damaged:
+                    contents[i] = sections[i].existing_text
+        return contents
 
     def _request_batch(
         self,

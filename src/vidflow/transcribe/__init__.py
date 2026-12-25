@@ -133,6 +133,13 @@ def _archived_note(archived) -> str:
     return f" (capture moved to {archived[0].parent.name}/)"
 
 
+def _damage_note(processor, outcome: str) -> str:
+    """Result-message suffix naming sections whose captions the model damaged."""
+    if not processor.damaged_timestamps:
+        return ""
+    return f"; captions lost or misplaced at {', '.join(processor.damaged_timestamps)} ({outcome})"
+
+
 def transcribe_markdown(
     input_paths,
     output=None,
@@ -246,10 +253,12 @@ def transcribe_markdown(
         return OperationResult(
             success=True,
             message=f"Transcribed {total_sections} sections to {output_path}"
-            + _archived_note(archived),
+            + _archived_note(archived)
+            + _damage_note(processor, "check against the capture"),
             data={
                 "output_path": str(output_path),
                 "archived": [str(p) for p in archived],
+                "damaged_sections": processor.damaged_timestamps,
                 "sections": total_sections,
                 "title": title,
                 "model": model,
@@ -405,10 +414,12 @@ def polish_markdown(
                 f"Polished {sections_with_text} of {total_sections} sections {where}"
                 + ("" if not in_place else f": {target}")
                 + _archived_note(archived)
+                + _damage_note(processor, "original captions kept")
             ),
             data={
                 "output_path": str(target),
                 "archived": [str(p) for p in archived],
+                "damaged_sections": processor.damaged_timestamps,
                 "sections": total_sections,
                 "sections_with_text": sections_with_text,
                 "in_place": in_place,

@@ -68,6 +68,7 @@ def transcribe_youtube(
     """
     from vidflow.transcribe import (
         VidscribeProcessor,
+        _damage_note,
         _resolve_lane,
         archive_capture,
         determine_output_path,
@@ -167,10 +168,12 @@ def transcribe_youtube(
         return OperationResult(
             success=True,
             message=f"Transcribed {total_sections} YouTube sections to {output_path}"
-            + (f" (capture moved to {archived[0].parent.name}/)" if archived else ""),
+            + (f" (capture moved to {archived[0].parent.name}/)" if archived else "")
+            + _damage_note(processor, "check against the capture"),
             data={
                 "output_path": str(output_path),
                 "archived": [str(p) for p in archived],
+                "damaged_sections": processor.damaged_timestamps,
                 "sections": total_sections,
                 "sections_with_transcript": sections_with_transcript,
                 "title": title,

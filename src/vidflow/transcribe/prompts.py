@@ -158,6 +158,13 @@ use that text as a starting point and enhance it:
 - Remove repeated words or stuttered phrases.
 - Correct technical terminology that was misrecognized by auto-captioning.
 - Preserve the speaker's meaning and technical terminology faithfully.
+- Change a name or term only when the frame, the background context, or another part of the
+  transcript shows the correct form. Otherwise keep it as captioned: an unfamiliar name is
+  not an error, and must not be swapped for a more familiar one.
+- Where the captioning clearly dropped words, write `[inaudible]` at the gap. Never guess the
+  missing words.
+- If a garbled phrase has no clear correct reading, keep the captioned words rather than
+  rewriting them into something that reads smoothly but may mean something else.
 - If the existing transcript carries speaker labels (`**Name**: ...`), they come from the
   recording's own diarized transcript and are authoritative: never rename or re-attribute
   a turn, and keep each speaker's turn as its own paragraph.

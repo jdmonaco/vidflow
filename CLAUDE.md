@@ -33,6 +33,10 @@ Whenever a new transcript file is written (transcribe, or polish with `-o` to an
 
 `preflight.py` runs once per command, before capture, and looks up only an explicit `-m`. aikit reports facts (`check_model`: found / not_found / unknown, plus capabilities stated as absent); the policy lives here. An unstated capability is `None` and never blocks: the gateway publishes no capability data, and its config flags are not a safe proxy (the Qwen4 primary takes images without setting `enable_multimodal`). `tests/conftest.py` stubs the lookup so the suite stays off the network.
 
+### Caption fidelity check
+
+A well-formed response can still drop the speech or shift it into neighboring sections (seen live in occasional runs of one capture, reported as success). After each batch, `fidelity.damaged_sections` compares every captioned section with its own captions; a damaged batch is retried once and the better response kept. Sections still damaged are listed in the result (`damaged_sections`), and polish restores their original captions because it overwrites its input.
+
 ### Transcript handling
 
 The transcribe module natively handles pre-existing transcript text (e.g., YouTube auto-captions) via the `existing_text` field on `TimestampSection`. When `parse_vidcapture_markdown` encounters text after image embeds, it captures it into `existing_text`. The unified prompt and template builder include `<existing-transcript>` XML tags per section when this text is present, instructing the model to enhance/correct it using visual frame context.
@@ -72,6 +76,7 @@ src/vidflow/
     ├── parser.py             # Markdown parsing, merge, resolve
     ├── processor.py          # VidscribeProcessor
     ├── prompts.py            # Prompt constants, API config
+    ├── fidelity.py           # Caption recall check: did the response keep its captions?
     ├── image.py              # ImageMagick operations
     └── output.py             # Output path, sanitize, context loading
 tests/                       # pytest suite, one module per feature area
