@@ -21,6 +21,15 @@ class TestVidflowCli:
         result = vidflow_main([])
         assert result == 2
 
+    def test_model_default_is_provider_dependent(self):
+        from vidflow.cli import build_parser
+
+        parser = build_parser()
+        args = parser.parse_args(["transcribe", "x"])
+        assert args.model is None and args.provider is None
+        args = parser.parse_args(["transcribe", "--provider", "fireworks", "x"])
+        assert args.model is None and args.provider == "fireworks"
+
 
 class TestImports:
     """Tests for package-level imports."""

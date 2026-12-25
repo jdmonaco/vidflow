@@ -34,21 +34,32 @@ ANTHROPIC_RETIRED_MESSAGE = (
 )
 
 
-def resolve_model(model: str, provider: str | None = None) -> tuple[str, str]:
+def resolve_model(model: str | None = None, provider: str | None = None) -> tuple[str, str]:
     """Resolve the lane and canonical model id for a requested model.
 
-    Returns ``(model_id, provider)``. A bare Fireworks catalog name with
-    ``provider="fireworks"`` is expanded to its ``accounts/fireworks/models/``
-    path; every other id passes through unchanged.
+    ``model=None`` selects the provider's default: ``primary`` for the local
+    gateway, ``MODEL_FIREWORKS`` for Fireworks. Returns ``(model_id,
+    provider)``. A bare Fireworks catalog name with ``provider="fireworks"``
+    is expanded to its ``accounts/fireworks/models/`` path; every other id
+    passes through unchanged.
 
     Raises:
-        ValueError: If the model resolves to the retired Anthropic lane.
+        ValueError: If the provider is unknown or resolves to the retired
+            Anthropic lane.
     """
     import aikit
 
-    resolved_provider = aikit.provider_for(model, provider)
-    if resolved_provider == "anthropic":
-        raise ValueError(ANTHROPIC_RETIRED_MESSAGE)
+    if model is None:
+        resolved_provider = provider or "local"
+        if resolved_provider == "anthropic":
+            raise ValueError(ANTHROPIC_RETIRED_MESSAGE)
+        if resolved_provider not in PROVIDER_CHOICES:
+            raise ValueError(f"unknown provider {resolved_provider!r}")
+        model = MODEL_FIREWORKS if resolved_provider == "fireworks" else DEFAULT_MODEL
+    else:
+        resolved_provider = aikit.provider_for(model, provider)
+        if resolved_provider == "anthropic":
+            raise ValueError(ANTHROPIC_RETIRED_MESSAGE)
     return aikit.normalize_model_id(model, resolved_provider), resolved_provider
 
 
@@ -73,11 +84,12 @@ def add_model_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "-m",
         "--model",
-        default=DEFAULT_MODEL,
+        default=None,
         help=(
             f"Model: a gateway slot id (primary, quick, ...) for local "
             f"inference, or an accounts/.../models/... id for Fireworks "
-            f"(e.g. {MODEL_FIREWORKS}) (default: {DEFAULT_MODEL})"
+            f"(default: {DEFAULT_MODEL} for local, {MODEL_FIREWORKS} "
+            f"with --provider fireworks)"
         ),
     )
     parser.add_argument(

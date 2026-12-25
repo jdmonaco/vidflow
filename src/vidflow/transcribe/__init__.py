@@ -31,7 +31,6 @@ from vidflow.transcribe.output import (
 from vidflow.models_config import (
     DEFAULT_BATCH_SIZE,
     DEFAULT_CONTEXT_FRAMES,
-    DEFAULT_MODEL,
     DEFAULT_POLISH_BATCH_SIZE,
     DEFAULT_TEMPERATURE,
 )
@@ -139,7 +138,7 @@ def transcribe_markdown(
     output=None,
     title=None,
     context_files=None,
-    model=DEFAULT_MODEL,
+    model=None,
     batch_size=DEFAULT_BATCH_SIZE,
     context_frames=DEFAULT_CONTEXT_FRAMES,
     temperature=DEFAULT_TEMPERATURE,
@@ -283,7 +282,7 @@ def polish_markdown(
     input_path,
     output=None,
     context_files=None,
-    model=DEFAULT_MODEL,
+    model=None,
     batch_size=DEFAULT_POLISH_BATCH_SIZE,
     context_frames=DEFAULT_CONTEXT_FRAMES,
     temperature=DEFAULT_TEMPERATURE,

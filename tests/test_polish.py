@@ -186,6 +186,13 @@ class TestPolishMarkdown:
         monkeypatch.delenv("FIREWORKS_API_KEY", raising=False)
         result = polish_markdown(capture_file, dry_run=True, json_output=True)
         assert result.success
+        assert result.data["model"] == "primary"
+
+    def test_provider_only_defaults_to_fireworks_model(self, monkeypatch, capture_file):
+        monkeypatch.setenv("FIREWORKS_API_KEY", "fw-key")
+        result = polish_markdown(capture_file, provider="fireworks", dry_run=True, json_output=True)
+        assert result.success
+        assert result.data["model"] == "accounts/fireworks/models/deepseek-v4p1-flash-1214"
 
     def test_fireworks_lane_requires_key(self, monkeypatch, capture_file):
         monkeypatch.delenv("FIREWORKS_API_KEY", raising=False)

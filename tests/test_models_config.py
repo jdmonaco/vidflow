@@ -45,6 +45,16 @@ def test_resolve_model_expands_bare_fireworks_name():
     assert resolve_model("primary") == ("primary", "local")
 
 
+def test_provider_dependent_default_model():
+    assert resolve_model() == ("primary", "local")
+    assert resolve_model(None, "local") == ("primary", "local")
+    assert resolve_model(None, "fireworks") == (MODEL_FIREWORKS, "fireworks")
+    with pytest.raises(ValueError, match="no longer supported"):
+        resolve_model(None, "anthropic")
+    with pytest.raises(ValueError, match="unknown provider"):
+        resolve_model(None, "azure")
+
+
 def test_anthropic_models_are_rejected():
     with pytest.raises(ValueError, match="no longer supported"):
         resolve_model("claude-opus-5")

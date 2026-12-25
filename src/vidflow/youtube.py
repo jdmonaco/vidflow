@@ -15,7 +15,6 @@ from .cli_common import OperationResult
 from .models_config import (
     DEFAULT_BATCH_SIZE,
     DEFAULT_CONTEXT_FRAMES,
-    DEFAULT_MODEL,
     DEFAULT_TEMPERATURE,
 )
 
@@ -25,7 +24,7 @@ def transcribe_youtube(
     output: Optional[Path] = None,
     title: Optional[str] = None,
     context_files: Optional[list[Path]] = None,
-    model: str = DEFAULT_MODEL,
+    model: Optional[str] = None,
     batch_size: int = DEFAULT_BATCH_SIZE,
     context_frames: int = DEFAULT_CONTEXT_FRAMES,
     temperature: float = DEFAULT_TEMPERATURE,

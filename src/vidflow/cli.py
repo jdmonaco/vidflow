@@ -516,10 +516,18 @@ def cmd_youtube(args: argparse.Namespace) -> int:
 def _post_process_plan(args: argparse.Namespace) -> dict | None:
     """Describe the post-processing step a capture run would chain into."""
     if args.transcribe:
-        return {"step": "transcribe", "model": args.model}
-    if args.polish:
-        return {"step": "polish", "model": args.model}
-    return None
+        step = "transcribe"
+    elif args.polish:
+        step = "polish"
+    else:
+        return None
+    from vidflow.models_config import resolve_model
+
+    try:
+        model, _ = resolve_model(args.model, args.provider)
+    except ValueError:
+        model = args.model
+    return {"step": step, "model": model}
 
 
 def _dry_run_youtube(
