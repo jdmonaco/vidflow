@@ -29,7 +29,7 @@ dependencies = [
     "youtube-transcript-api>=0.6.0",
     "python-dateutil>=2.8.0",
     "imagehash>=4.3.0",
-    "aikit>=0.3",
+    "aikit>=0.4",
     "exa-py>=1.0.0",
 ]
 

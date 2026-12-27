@@ -1,30 +1,28 @@
-"""Model selection defaults and CLI argument helpers.
+"""vidflow's model selection seam over aikit.
 
-Single source of truth for model defaults, provider inference, and shared
-argparse argument definitions. Local inference (the ampere-gateway slots,
-via aikit) is the default. The cloud lane uses the OpenAI-compatible
-Fireworks endpoint (any model id containing ``/``, e.g.
-``accounts/fireworks/models/deepseek-v4p1-flash-1214``; a bare catalog name
-with ``--provider fireworks``).
-
-The Anthropic lane was retired in vidflow 0.11.0; the last working state is
-the ``vidflow-0.10-with-anthropic`` git tag.
+Model defaults, provider inference, model-id resolution and the
+``-m/--provider/--temperature`` arguments live in aikit (single place for
+every tool). This module narrows them to vidflow's two lanes and gives the
+retired Anthropic lane its own message. The Anthropic lane was retired in
+vidflow 0.11.0; the last working state is the ``vidflow-0.10-with-anthropic``
+git tag.
 """
 
 import argparse
 
+import aikit
+import aikit.cli
+
 # --- Local gateway slots (the default lane) ---
 
-DEFAULT_MODEL = "primary"  # resident long-context VLM slot
-LOCAL_QUICK = "quick"  # resident secondary; small local tasks
+DEFAULT_MODEL = aikit.DEFAULT_MODELS["local"]  # resident long-context VLM slot
+LOCAL_QUICK = "quick"  # alias of the primary model since 2026-12-20
 
 # --- Fireworks escape-hatch model IDs ---
 
-MODEL_FIREWORKS = "accounts/fireworks/models/deepseek-v4p1-flash-1214"
+MODEL_FIREWORKS = aikit.DEFAULT_FIREWORKS_MODEL
 
-# Kept in sync with the vidflow subset of aikit.PROVIDERS (not imported at
-# module scope so CLI startup stays free of the openai SDK import). aikit
-# still knows "anthropic" for other tools; vidflow rejects it below.
+# The vidflow subset of aikit.PROVIDERS; vidflow rejects Anthropic by name.
 PROVIDER_CHOICES = ("local", "fireworks")
 
 ANTHROPIC_RETIRED_MESSAGE = (
@@ -47,20 +45,12 @@ def resolve_model(model: str | None = None, provider: str | None = None) -> tupl
         ValueError: If the provider is unknown or resolves to the retired
             Anthropic lane.
     """
-    import aikit
-
-    if model is None:
-        resolved_provider = provider or "local"
-        if resolved_provider == "anthropic":
-            raise ValueError(ANTHROPIC_RETIRED_MESSAGE)
-        if resolved_provider not in PROVIDER_CHOICES:
-            raise ValueError(f"unknown provider {resolved_provider!r}")
-        model = MODEL_FIREWORKS if resolved_provider == "fireworks" else DEFAULT_MODEL
-    else:
-        resolved_provider = aikit.provider_for(model, provider)
-        if resolved_provider == "anthropic":
-            raise ValueError(ANTHROPIC_RETIRED_MESSAGE)
-    return aikit.normalize_model_id(model, resolved_provider), resolved_provider
+    try:
+        return aikit.resolve_model(model, provider, providers=PROVIDER_CHOICES)
+    except aikit.UnsupportedProvider as e:
+        if e.provider == "anthropic":
+            raise ValueError(ANTHROPIC_RETIRED_MESSAGE) from None
+        raise ValueError(str(e)) from None
 
 
 # --- Transcription defaults ---
@@ -74,37 +64,7 @@ DEFAULT_POLISH_BATCH_SIZE = 20
 
 
 def add_model_args(parser: argparse.ArgumentParser) -> None:
-    """Add model selection and temperature arguments to a parser.
-
-    -m/--model is deliberately open (no choices=): gateway slot ids must
-    survive server-side evolution, and a typo'd slot yields a clean 404
-    from the gateway. --provider forces a lane when inference from the
-    model name is not wanted.
-    """
-    parser.add_argument(
-        "-m",
-        "--model",
-        default=None,
-        help=(
-            f"Model: a gateway slot id (primary, quick, ...) for local "
-            f"inference, or an accounts/.../models/... id for Fireworks "
-            f"(default: {DEFAULT_MODEL} for local, {MODEL_FIREWORKS} "
-            f"with --provider fireworks)"
-        ),
-    )
-    parser.add_argument(
-        "--provider",
-        choices=PROVIDER_CHOICES,
-        default=None,
-        help=(
-            "Force a provider instead of inferring it from the model name "
-            "(needed for a bare Fireworks catalog name, e.g. "
-            "--provider fireworks -m deepseek-v4p1-flash-1214)"
-        ),
-    )
-    parser.add_argument(
-        "--temperature",
-        type=float,
-        default=DEFAULT_TEMPERATURE,
-        help=f"Sampling temperature (default: {DEFAULT_TEMPERATURE})",
+    """Add aikit's shared model selection and temperature arguments."""
+    aikit.cli.add_model_args(
+        parser, providers=PROVIDER_CHOICES, default_temperature=DEFAULT_TEMPERATURE
     )
